@@ -41,7 +41,12 @@ class PageCrewHandler(SimpleHTTPRequestHandler):
             "/scheduler": "/scheduler.html",
             "/ai-content": "/ai-content.html"
         }
-        target = route_targets.get(route.path.rstrip("/"))
+        if route.path == "/":
+            target = "/legacy.html"
+            if "If-Modified-Since" in self.headers:
+                del self.headers["If-Modified-Since"]
+        else:
+            target = route_targets.get(route.path.rstrip("/"))
         if target:
             self.path = target + (f"?{route.query}" if route.query else "")
         requested = (FRONTEND / urlsplit(self.path).path.lstrip("/")).resolve()

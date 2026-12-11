@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/",
+      "destination": "/legacy.html"
+    },
+    {
       "source": "/p/:slug",
       "destination": "https://facebook-push.onrender.com/p/:slug"
     },
