@@ -6,31 +6,31 @@
     },
     {
       "source": "/p/:slug",
-      "destination": "https://facebook-push.onrender.com/p/:slug"
+      "destination": "https://pagecrew-pushdesk-api.onrender.com/p/:slug"
     },
     {
       "source": "/api/:path*",
-      "destination": "https://facebook-push.onrender.com/api/:path*"
+      "destination": "https://pagecrew-pushdesk-api.onrender.com/api/:path*"
     },
     {
       "source": "/pushpilot/api/:path*",
-      "destination": "https://facebook-push.onrender.com/pushpilot/api/:path*"
+      "destination": "https://pagecrew-pushdesk-api.onrender.com/pushpilot/api/:path*"
     },
     {
       "source": "/pushpilot/public/:path*",
-      "destination": "https://facebook-push.onrender.com/pushpilot/public/:path*"
+      "destination": "https://pagecrew-pushdesk-api.onrender.com/pushpilot/public/:path*"
     },
     {
       "source": "/pushpilot/sdk/:path*",
-      "destination": "https://facebook-push.onrender.com/pushpilot/sdk/:path*"
+      "destination": "https://pagecrew-pushdesk-api.onrender.com/pushpilot/sdk/:path*"
     },
     {
       "source": "/pushpilot/demo/:path*",
-      "destination": "https://facebook-push.onrender.com/pushpilot/demo/:path*"
+      "destination": "https://pagecrew-pushdesk-api.onrender.com/pushpilot/demo/:path*"
     },
     {
       "source": "/pushpilot/uploads/:path*",
-      "destination": "https://facebook-push.onrender.com/pushpilot/uploads/:path*"
+      "destination": "https://pagecrew-pushdesk-api.onrender.com/pushpilot/uploads/:path*"
     },
     {
       "source": "/advanced-hybrid",
