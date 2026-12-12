@@ -789,6 +789,18 @@
     return caption;
   }
 
+  function getArticleFeaturedImage(campaign, articleUrl) {
+    const article = (campaign.articleUrls || []).find(item => String(item.url || "") === String(articleUrl || ""));
+    const rawImage = String(article?.featuredImage || "").trim();
+    if (!rawImage) return "";
+    try {
+      const imageUrl = new URL(rawImage, article.url || articleUrl);
+      return imageUrl.protocol === "http:" || imageUrl.protocol === "https:" ? imageUrl.href : "";
+    } catch {
+      return "";
+    }
+  }
+
   function renderAiSettings() {
     const campaign = getActiveCampaign();
     if (!campaign) {
@@ -819,10 +831,11 @@
     ).length;
     const contentCards = generated.map(post => {
       const image = state.imageAssets.find(item => item.id === post.imageId);
+      const imageUrl = image?.url || getArticleFeaturedImage(campaign, post.articleUrl);
       const hashtags = [...new Set([...(post.hashtags || []), ...(campaign.commonHashtags || [])])];
       return `<article class="ah-generated-post">
         <div class="ah-generated-post-heading"><strong>${escapeHtml(post.pageName)}</strong><span class="ah-status ${post.status === "approved" ? "ah-status-ready" : ""}">${escapeHtml(post.status)}</span></div>
-        ${image ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(post.imageName)}" loading="lazy">` : ""}
+        ${imageUrl ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(image?.originalName || "Article featured image")}" loading="lazy">` : ""}
         <a href="${escapeHtml(post.articleUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(post.articleTitle || post.articleUrl)}</a>
         <p>${escapeHtml(post.caption)}</p>
         ${post.cta ? `<small>CTA: ${escapeHtml(post.cta)}</small>` : ""}
@@ -891,6 +904,7 @@
     if (!posts.some(post => post.id === state.previewContentId)) state.previewContentId = posts[0].id;
     const post = posts.find(item => item.id === state.previewContentId) || posts[0];
     const image = state.imageAssets.find(item => item.id === post.imageId);
+    const previewImageUrl = image?.url || getArticleFeaturedImage(campaign, post.articleUrl);
     const caption = buildPreviewCaption(post, campaign.commonHashtags);
     root.innerHTML = `
       ${state.imageLoadError ? `<div class="ah-error" role="alert">${escapeHtml(state.imageLoadError)}</div>` : ""}
@@ -908,7 +922,7 @@
             <article class="ah-social-preview">
               <header><span class="ah-social-avatar">f</span><div><strong>${escapeHtml(post.pageName || "Facebook Page")}</strong><small>Sponsored · PageCrew preview</small></div></header>
               <p class="ah-social-caption">${escapeHtml(caption)}</p>
-              ${image ? `<img class="ah-social-image" src="${escapeHtml(image.url)}" alt="${escapeHtml(post.imageName || "Campaign post image")}">` : `<div class="ah-social-image-placeholder">No image selected for this post</div>`}
+              ${previewImageUrl ? `<img class="ah-social-image" src="${escapeHtml(previewImageUrl)}" alt="${escapeHtml(image?.originalName || "Article featured image")}">` : `<div class="ah-social-image-placeholder">No link featured image loaded. Fetch metadata in URL Library.</div>`}
               <footer><span>Like</span><span>Comment</span><span>Share</span></footer>
               <a class="ah-social-destination" href="${escapeHtml(post.articleUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(post.articleTitle || post.articleUrl || "Article destination")}</a>
             </article>
