@@ -22,6 +22,11 @@ const ws_1 = __importDefault(require("ws"));
 serverless_1.neonConfig.webSocketConstructor = ws_1.default;
 const qrcode_1 = __importDefault(require("qrcode"));
 const router = (0, express_1.Router)();
+function asyncRoute(handler) {
+    return (req, res, next) => {
+        void Promise.resolve(handler(req, res, next)).catch(next);
+    };
+}
 exports.paymentPlans = [
     { id: "demo", name: "Demo", price: 0, period: "2-day access", summary: "Try PageCrew with full features for 2 days.", features: ["2 Days Full Access", "1 Profile Access", "Up to 8 Pages", "All Core Features", "No Credit Card"] },
     { id: "pro", name: "Pro", price: 2999, period: "/ month", summary: "Best for individuals.", features: ["1 Profile Access", "Up to 8 Pages per Profile", "All Core Features", "Performance Insights", "Smart Scheduling"] },
@@ -33,6 +38,7 @@ const DEFAULT_SUPER_ADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL || "admin@pagecr
 const DEFAULT_SUPER_ADMIN_PASSWORD = process.env.SUPER_ADMIN_PASSWORD || "";
 const SESSION_COOKIE_NAME = "pagecrew_session_id";
 const DEFAULT_SESSION_ID = "__default__";
+const AUTH_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const sessionStore = new Map();
 const memoryUsers = new Map();
 const authSessionStore = new Map();
@@ -172,6 +178,18 @@ async function initializeUserTable() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `);
+    await pool.query(`
+    CREATE TABLE IF NOT EXISTS pagecrew_auth_sessions (
+      session_hash TEXT PRIMARY KEY,
+      user_ids JSONB NOT NULL,
+      active_user_id UUID NOT NULL,
+      admin_mfa_verified BOOLEAN NOT NULL DEFAULT FALSE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+    await pool.query("CREATE INDEX IF NOT EXISTS pagecrew_auth_sessions_expires_at_idx ON pagecrew_auth_sessions (expires_at)");
+    await pool.query("DELETE FROM pagecrew_auth_sessions WHERE expires_at <= now()");
     const result = await pool.query("SELECT id FROM users WHERE email = $1", [DEFAULT_SUPER_ADMIN_EMAIL.toLowerCase()]);
     if (!result.rows[0]) {
         if (!DEFAULT_SUPER_ADMIN_PASSWORD) {
@@ -190,6 +208,8 @@ async function initializeUserTable() {
         await pool.query("INSERT INTO users (id, name, email, password_hash, role, status, is_approved) VALUES ($1, $2, $3, $4, $5, $6, $7)", [adminUser.id, adminUser.name, adminUser.email, adminUser.passwordHash, adminUser.role, adminUser.status, adminUser.isApproved]);
     }
 }
+const databaseReady = initializeUserTable();
+void databaseReady.catch(error => console.error("User table initialization failed:", error));
 async function ensureDefaultAdminUser() {
     const adminEmail = DEFAULT_SUPER_ADMIN_EMAIL.toLowerCase();
     const existing = await getUserByEmail(adminEmail);
@@ -211,8 +231,7 @@ async function ensureDefaultAdminUser() {
         persistLocalUsers();
     }
 }
-void initializeUserTable().catch(error => console.error("User table initialization failed:", error));
-void ensureDefaultAdminUser().catch(error => console.error("Default admin initialization failed:", error));
+void databaseReady.then(() => ensureDefaultAdminUser()).catch(error => console.error("Default admin initialization failed:", error));
 function hashPassword(password) {
     const salt = (0, node_crypto_1.randomBytes)(16).toString("hex");
     const hash = (0, node_crypto_1.pbkdf2Sync)(password, salt, 100_000, 64, "sha512").toString("hex");
@@ -264,17 +283,63 @@ function readCookies(cookiesHeader) {
 function getAuthSessionId(req) {
     return getSessionIdFromRequest(req) || DEFAULT_SESSION_ID;
 }
-function getAuthSession(req) {
-    return authSessionStore.get(getAuthSessionId(req));
+function getAuthSessionHash(sessionId) {
+    return (0, node_crypto_1.createHash)("sha256").update(sessionId).digest("hex");
 }
-function saveAuthSession(res, sessionId, userIds, activeUserId, adminMfaVerified = false) {
-    authSessionStore.set(sessionId, { userIds: [...new Set(userIds)], activeUserId, adminMfaVerified });
+async function getAuthSession(req) {
+    const sessionId = getAuthSessionId(req);
+    if (!pool || sessionId === DEFAULT_SESSION_ID)
+        return authSessionStore.get(sessionId);
+    await databaseReady;
+    const result = await pool.query(
+        "SELECT user_ids, active_user_id, admin_mfa_verified FROM pagecrew_auth_sessions WHERE session_hash = $1 AND expires_at > now()",
+        [getAuthSessionHash(sessionId)]
+    );
+    const row = result.rows[0];
+    if (!row) {
+        authSessionStore.delete(sessionId);
+        return undefined;
+    }
+    const userIds = Array.isArray(row.user_ids) ? row.user_ids : JSON.parse(row.user_ids);
+    if (!Array.isArray(userIds) || !userIds.every(id => typeof id === "string")) {
+        throw new Error("Stored PageCrew session has invalid user IDs.");
+    }
+    const session = {
+        userIds,
+        activeUserId: row.active_user_id,
+        adminMfaVerified: Boolean(row.admin_mfa_verified)
+    };
+    authSessionStore.set(sessionId, session);
+    return session;
+}
+async function saveAuthSession(res, sessionId, userIds, activeUserId, adminMfaVerified = false) {
+    const session = { userIds: [...new Set(userIds)], activeUserId, adminMfaVerified };
+    if (pool && sessionId !== DEFAULT_SESSION_ID) {
+        await databaseReady;
+        await pool.query(
+            "INSERT INTO pagecrew_auth_sessions (session_hash, user_ids, active_user_id, admin_mfa_verified, expires_at) VALUES ($1, $2::jsonb, $3, $4, $5) ON CONFLICT (session_hash) DO UPDATE SET user_ids = EXCLUDED.user_ids, active_user_id = EXCLUDED.active_user_id, admin_mfa_verified = EXCLUDED.admin_mfa_verified, expires_at = EXCLUDED.expires_at, updated_at = now()",
+            [getAuthSessionHash(sessionId), JSON.stringify(session.userIds), activeUserId, adminMfaVerified, new Date(Date.now() + AUTH_SESSION_TTL_MS).toISOString()]
+        );
+    }
+    authSessionStore.set(sessionId, session);
+    const cookieHeader = res.getHeader("Set-Cookie");
+    const cookieHeaders = Array.isArray(cookieHeader) ? cookieHeader : [cookieHeader];
+    if (!cookieHeaders.some(cookie => typeof cookie === "string" && cookie.startsWith(`${SESSION_COOKIE_NAME}=`)))
+        setSessionCookie(res, sessionId);
     res.clearCookie("pagecrew_user_ids", { path: "/" });
     res.clearCookie("pagecrew_active_user_id", { path: "/" });
+}
+async function deleteAuthSession(sessionId) {
+    if (pool && sessionId !== DEFAULT_SESSION_ID) {
+        await databaseReady;
+        await pool.query("DELETE FROM pagecrew_auth_sessions WHERE session_hash = $1", [getAuthSessionHash(sessionId)]);
+    }
+    authSessionStore.delete(sessionId);
 }
 async function getUserByEmail(email) {
     const normalized = email.trim().toLowerCase();
     if (pool) {
+        await databaseReady;
         const result = await pool.query("SELECT id, name, email, password_hash, role, status, is_approved, phone, country, account_type, company_name, plan_id, payment_status, payment_reference, payment_payer_name, payment_proof_path, payment_submitted_at, payment_rejection_reason FROM users WHERE email = $1", [normalized]);
         if (!result.rows[0])
             return null;
@@ -304,6 +369,7 @@ async function getUserByEmail(email) {
 }
 async function getUserById(userId) {
     if (pool) {
+        await databaseReady;
         const result = await pool.query("SELECT id, name, email, password_hash, role, status, is_approved, phone, country, account_type, company_name, plan_id, payment_status, payment_reference, payment_payer_name, payment_proof_path, payment_submitted_at, payment_rejection_reason FROM users WHERE id = $1", [userId]);
         if (!result.rows[0])
             return null;
@@ -332,6 +398,7 @@ async function getUserById(userId) {
 }
 async function listPendingUsers() {
     if (pool) {
+        await databaseReady;
         const result = await pool.query("SELECT id, name, email, role, status, is_approved, phone, country, account_type, company_name, plan_id, payment_status, payment_reference, payment_payer_name, payment_proof_path, payment_submitted_at, payment_rejection_reason, created_at FROM users ORDER BY created_at ASC");
         return result.rows.map((row) => ({
             id: row.id,
@@ -376,14 +443,14 @@ async function listPendingUsers() {
     }));
 }
 async function listUsersInSession(req) {
-    const ids = getAuthSession(req)?.userIds || [];
+    const ids = (await getAuthSession(req))?.userIds || [];
     if (!ids.length)
         return [];
     const users = await Promise.all(ids.map((id) => getUserById(id)));
     return users.filter((user) => Boolean(user)).map((user) => sanitizeUser(user));
 }
 async function getAuthenticatedUser(req) {
-    const session = getAuthSession(req);
+    const session = await getAuthSession(req);
     const activeUserId = session?.activeUserId || "";
     if (!activeUserId)
         return null;
@@ -629,20 +696,22 @@ function readSessionIdFromCookie(cookiesHeader) {
     }
     return undefined;
 }
+function setSessionCookie(res, sessionId) {
+    res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        httpOnly: true,
+        secure: true,
+        sameSite: "none",
+        path: "/",
+        maxAge: AUTH_SESSION_TTL_MS
+    });
+}
 function getSessionIdFromRequest(req) {
     return readSessionIdFromCookie(req.headers.cookie);
 }
 function ensureSessionId(req, res) {
     const sessionId = getSessionIdFromRequest(req) || (0, node_crypto_1.randomUUID)();
-    if (!getSessionIdFromRequest(req)) {
-        res.cookie(SESSION_COOKIE_NAME, sessionId, {
-            httpOnly: true,
-            secure: true,
-            sameSite: "none",
-            path: "/",
-            maxAge: 30 * 24 * 60 * 60 * 1000
-        });
-    }
+    if (!getSessionIdFromRequest(req))
+        setSessionCookie(res, sessionId);
     return sessionId;
 }
 function listFacebookAccounts(sessionId = DEFAULT_SESSION_ID) {
@@ -752,7 +821,7 @@ function getOAuthDashboardUrl(frontendUrl, error = "") {
     url.hash = "dashboard";
     return url.toString();
 }
-router.get("/facebook", async (req, res) => {
+router.get("/facebook", asyncRoute(async (req, res) => {
     const user = await getAuthenticatedUser(req);
     if (!user || (user.role !== "admin" && user.status !== "approved" && !user.isApproved)) {
         res.status(401).json({ error: "Approved PageCrew login is required to connect Facebook." });
@@ -778,8 +847,8 @@ router.get("/facebook", async (req, res) => {
     pendingOAuthStates.set(oauthState, { createdAt: Date.now(), workspaceScopeId, frontendUrl });
     const url = `https://www.facebook.com/v23.0/dialog/oauth?client_id=${appId}&redirect_uri=${redirect}&scope=${scope}&auth_type=rerequest&state=${oauthState}`;
     res.redirect(url);
-});
-router.post("/login", async (req, res) => {
+}));
+router.post("/login", asyncRoute(async (req, res) => {
     const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
     const password = typeof req.body.password === "string" ? req.body.password : "";
     if (!email || !password) {
@@ -804,15 +873,15 @@ router.post("/login", async (req, res) => {
         return;
     }
     const sessionId = ensureSessionId(req, res);
-    const existingUserIds = authSessionStore.get(sessionId)?.userIds || [];
+    const existingUserIds = (await getAuthSession(req))?.userIds || [];
     const nextUserIds = [...new Set([...existingUserIds, user.id])];
-    saveAuthSession(res, sessionId, nextUserIds, user.id);
+    await saveAuthSession(res, sessionId, nextUserIds, user.id);
     res.json({
         ok: true,
         user: sanitizeUser(user),
         users: (await Promise.all(nextUserIds.map((id) => getUserById(id)))).filter((entry) => Boolean(entry)).map((entry) => sanitizeUser(entry))
     });
-});
+}));
 router.get("/check-email", async (req, res) => {
     try {
         const email = typeof req.query.email === "string" ? req.query.email.trim().toLowerCase() : "";
@@ -852,9 +921,9 @@ router.post("/admin/login", async (req, res) => {
             return;
         }
         const sessionId = ensureSessionId(req, res);
-        const existingUserIds = authSessionStore.get(sessionId)?.userIds || [];
+        const existingUserIds = (await getAuthSession(req))?.userIds || [];
         const nextUserIds = [...new Set([...existingUserIds, user.id])];
-        saveAuthSession(res, sessionId, nextUserIds, user.id);
+        await saveAuthSession(res, sessionId, nextUserIds, user.id);
         res.json({
             ok: true,
             user: sanitizeUser(user),
@@ -886,9 +955,9 @@ router.post("/admin/login/verify", async (req, res) => {
         }
         pendingAdminLogins.delete(challengeToken);
         const sessionId = ensureSessionId(req, res);
-        const existingUserIds = authSessionStore.get(sessionId)?.userIds || [];
+        const existingUserIds = (await getAuthSession(req))?.userIds || [];
         const nextUserIds = [...new Set([...existingUserIds, admin.id])];
-        saveAuthSession(res, sessionId, nextUserIds, admin.id, true);
+        await saveAuthSession(res, sessionId, nextUserIds, admin.id, true);
         res.json({
             ok: true,
             user: sanitizeUser(admin),
@@ -999,9 +1068,9 @@ router.post("/admin/totp/enable", requireSuperAdmin, async (req, res) => {
         }
         await writeAdminTotpSettings({ enabled: true, secret: settings.pendingSecret });
         clearAdminTotpManagementAttempts(sessionId);
-        const authSession = authSessionStore.get(sessionId);
+        const authSession = await getAuthSession(req);
         if (authSession)
-            saveAuthSession(res, sessionId, authSession.userIds, authSession.activeUserId, true);
+            await saveAuthSession(res, sessionId, authSession.userIds, authSession.activeUserId, true);
         res.json({ ok: true, enabled: true });
     }
     catch (error) {
@@ -1210,7 +1279,7 @@ router.get("/admin/payment-proof/:userId", requireSuperAdmin, async (req, res) =
     }
     sendPrivateImage(res, user.paymentProofPath || "", "No payment screenshot is available for this user.");
 });
-router.get("/admin/users", async (req, res) => {
+router.get("/admin/users", asyncRoute(async (req, res) => {
     const activeUser = await getAuthenticatedUser(req);
     if (!activeUser || activeUser.role !== "admin") {
         res.status(403).json({ error: "Only the super admin can review pending users." });
@@ -1227,8 +1296,8 @@ router.get("/admin/users", async (req, res) => {
             createdAt: user.createdAt || ""
         };
     }));
-});
-router.post("/admin/reject-payment", async (req, res) => {
+}));
+router.post("/admin/reject-payment", asyncRoute(async (req, res) => {
     const activeUser = await getAuthenticatedUser(req);
     if (!activeUser || activeUser.role !== "admin") {
         res.status(403).json({ error: "Only the super admin can reject payment proof." });
@@ -1259,8 +1328,8 @@ router.post("/admin/reject-payment", async (req, res) => {
         paymentRejectionReason: reason
     });
     res.json({ ok: true, user: sanitizeUser(updated) });
-});
-router.post("/admin/approve-user", async (req, res) => {
+}));
+router.post("/admin/approve-user", asyncRoute(async (req, res) => {
     const activeUser = await getAuthenticatedUser(req);
     if (!activeUser || activeUser.role !== "admin") {
         res.status(403).json({ error: "Only the super admin can approve users." });
@@ -1294,8 +1363,8 @@ router.post("/admin/approve-user", async (req, res) => {
     }
     const updated = await getUserById(userId);
     res.json({ ok: true, user: updated ? sanitizeUser(updated) : null });
-});
-router.post("/register", async (req, res) => {
+}));
+router.post("/register", asyncRoute(async (req, res) => {
     const name = typeof req.body.fullName === "string"
         ? req.body.fullName.trim()
         : typeof req.body.name === "string" ? req.body.name.trim() : "";
@@ -1347,19 +1416,19 @@ router.post("/register", async (req, res) => {
         return;
     }
     const sessionId = ensureSessionId(req, res);
-    const existingUserIds = authSessionStore.get(sessionId)?.userIds || [];
+    const existingUserIds = (await getAuthSession(req))?.userIds || [];
     const nextUserIds = [...new Set([...existingUserIds, user.id])];
-    saveAuthSession(res, sessionId, nextUserIds, user.id);
+    await saveAuthSession(res, sessionId, nextUserIds, user.id);
     res.status(201).json({
         ok: true,
         user: sanitizeUser(user),
         users: (await Promise.all(nextUserIds.map((id) => getUserById(id)))).filter((entry) => Boolean(entry)).map((entry) => sanitizeUser(entry))
     });
-});
-router.post("/switch-user", async (req, res) => {
+}));
+router.post("/switch-user", asyncRoute(async (req, res) => {
     const userId = typeof req.body.userId === "string" ? req.body.userId : "";
     const sessionId = getAuthSessionId(req);
-    const userIds = authSessionStore.get(sessionId)?.userIds || [];
+    const userIds = (await getAuthSession(req))?.userIds || [];
     if (!userId || !userIds.includes(userId)) {
         res.status(404).json({ error: "User not found in this browser session." });
         return;
@@ -1369,10 +1438,10 @@ router.post("/switch-user", async (req, res) => {
         res.status(404).json({ error: "User not found." });
         return;
     }
-    saveAuthSession(res, sessionId, userIds, user.id);
+    await saveAuthSession(res, sessionId, userIds, user.id);
     res.json({ ok: true, user: sanitizeUser(user), users: (await Promise.all(userIds.map((id) => getUserById(id)))).filter((entry) => Boolean(entry)).map((entry) => sanitizeUser(entry)) });
-});
-router.get("/me", async (req, res) => {
+}));
+router.get("/me", asyncRoute(async (req, res) => {
     const sessionId = ensureSessionId(req, res);
     const activeUser = await getAuthenticatedUser(req);
     const users = await listUsersInSession(req);
@@ -1396,8 +1465,8 @@ router.get("/me", async (req, res) => {
         return;
     }
     res.json(payload);
-});
-router.post("/active", async (req, res) => {
+}));
+router.post("/active", asyncRoute(async (req, res) => {
     const sessionId = await getWorkspaceScopeId(req);
     if (!sessionId) {
         res.status(401).json({ error: "Approved PageCrew login is required." });
@@ -1410,7 +1479,7 @@ router.post("/active", async (req, res) => {
     }
     const account = getFacebookAccount(accountId, sessionId);
     res.json({ activeAccountId: account.id, name: account.name, accounts: listFacebookAccounts(sessionId) });
-});
+}));
 router.post("/pushpilot-sso", requireSignedInUser, (req, res) => {
     const secret = (process.env.PAGECREW_SSO_SECRET || "").trim();
     if (Buffer.byteLength(secret) < 32) {
@@ -1435,18 +1504,18 @@ router.post("/pushpilot-sso", requireSignedInUser, (req, res) => {
     const signature = (0, node_crypto_1.createHmac)("sha256", secret).update(signingInput).digest("base64url");
     res.json({ token: `${signingInput}.${signature}` });
 });
-router.post("/logout", async (req, res) => {
+router.post("/logout", asyncRoute(async (req, res) => {
     const sessionId = getAuthSessionId(req);
-    const authSession = authSessionStore.get(sessionId);
+    const authSession = await getAuthSession(req);
     const activeUserId = authSession?.activeUserId || "";
     const activeUser = activeUserId ? await getUserById(activeUserId) : null;
     const userIds = authSession?.userIds || [];
     const remainingUserIds = userIds.filter((id) => id !== activeUserId);
     if (remainingUserIds.length) {
-        saveAuthSession(res, sessionId, remainingUserIds, remainingUserIds[0]);
+        await saveAuthSession(res, sessionId, remainingUserIds, remainingUserIds[0]);
     }
     else {
-        authSessionStore.delete(sessionId);
+        await deleteAuthSession(sessionId);
     }
     if (activeUserId) {
         const workspaceScopeId = `${sessionId}:${activeUserId}`;
@@ -1462,8 +1531,8 @@ router.post("/logout", async (req, res) => {
         authenticated: false,
         redirectTo: activeUser?.role === "admin" ? "/" : "/login"
     });
-});
-router.get("/facebook/callback", async (req, res) => {
+}));
+router.get("/facebook/callback", asyncRoute(async (req, res) => {
     const code = typeof req.query.code === "string" ? req.query.code : "";
     const state = typeof req.query.state === "string" ? req.query.state : "";
     const pendingState = pendingOAuthStates.get(state);
@@ -1529,8 +1598,8 @@ router.get("/facebook/callback", async (req, res) => {
     catch {
         completeOAuth("token_exchange");
     }
-});
-router.get("/facebook/complete", async (req, res) => {
+}));
+router.get("/facebook/complete", asyncRoute(async (req, res) => {
     const state = typeof req.query.state === "string" ? req.query.state : "";
     const pendingState = pendingOAuthStates.get(state);
     if (!pendingState) {
@@ -1553,7 +1622,7 @@ router.get("/facebook/complete", async (req, res) => {
     const error = pendingState.error || "";
     pendingOAuthStates.delete(state);
     res.redirect(getOAuthDashboardUrl(pendingState.frontendUrl, error));
-});
+}));
 exports.default = router;
 
 require("../persist.js")("auth",
