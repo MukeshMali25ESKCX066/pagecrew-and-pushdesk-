@@ -714,6 +714,44 @@ function resolveConnectedAccountProfile({ demoMode, accessToken, connected = fal
     }
     return { connected: false, provider: "facebook", name: "" };
 }
+function getOAuthFrontendUrl(req) {
+    const configuredFrontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+    const configuredOrigin = new URL(configuredFrontendUrl).origin;
+    const allowedOrigins = new Set([
+        configuredOrigin,
+        "https://pagecrew.vercel.app",
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174"
+    ]);
+    for (const candidate of [req.get("origin"), req.get("referer")]) {
+        if (!candidate)
+            continue;
+        try {
+            const origin = new URL(candidate).origin;
+            if (allowedOrigins.has(origin))
+                return origin;
+        }
+        catch { }
+    }
+    return configuredOrigin;
+}
+function getOAuthCompletionUrl(frontendUrl, state, error = "") {
+    const url = new URL("/api/auth/facebook/complete", frontendUrl);
+    url.searchParams.set("state", state);
+    if (error)
+        url.searchParams.set("error", error);
+    return url.toString();
+}
+function getOAuthDashboardUrl(frontendUrl, error = "") {
+    const url = new URL("/legacy", frontendUrl);
+    url.searchParams.set("connected", "facebook");
+    if (error)
+        url.searchParams.set("error", error);
+    url.hash = "dashboard";
+    return url.toString();
+}
 router.get("/facebook", async (req, res) => {
     const user = await getAuthenticatedUser(req);
     if (!user || (user.role !== "admin" && user.status !== "approved" && !user.isApproved)) {
@@ -724,20 +762,20 @@ router.get("/facebook", async (req, res) => {
     const workspaceScopeId = `${sessionId}:${user.id}`;
     const appId = process.env.META_APP_ID;
     const redirect = encodeURIComponent(process.env.META_REDIRECT_URI || "");
-    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+    const frontendUrl = getOAuthFrontendUrl(req);
     if (process.env.DEMO_MODE === "true") {
         const state = ensureSessionState(workspaceScopeId);
         state.demoUserConnected = true;
         ensureDemoAccounts(workspaceScopeId);
         activateFacebookAccount("demo-account-1", workspaceScopeId);
-        return res.redirect(`${frontendUrl}?connected=facebook`);
+        return res.redirect(getOAuthDashboardUrl(frontendUrl));
     }
     if (!appId || appId === "YOUR_META_APP_ID") {
         return res.status(500).json({ error: "Facebook app is not configured. Set META_APP_ID and valid redirect URI." });
     }
     const scope = encodeURIComponent(process.env.META_SCOPE || "public_profile,pages_show_list,pages_manage_posts,pages_read_engagement");
     const oauthState = (0, node_crypto_1.randomUUID)();
-    pendingOAuthStates.set(oauthState, { createdAt: Date.now(), workspaceScopeId });
+    pendingOAuthStates.set(oauthState, { createdAt: Date.now(), workspaceScopeId, frontendUrl });
     const url = `https://www.facebook.com/v23.0/dialog/oauth?client_id=${appId}&redirect_uri=${redirect}&scope=${scope}&auth_type=rerequest&state=${oauthState}`;
     res.redirect(url);
 });
@@ -1426,18 +1464,24 @@ router.post("/logout", async (req, res) => {
     });
 });
 router.get("/facebook/callback", async (req, res) => {
-    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
     const code = typeof req.query.code === "string" ? req.query.code : "";
     const state = typeof req.query.state === "string" ? req.query.state : "";
-    const workspaceScopeId = await getWorkspaceScopeId(req);
-    if (!code) {
-        res.redirect(`${frontendUrl}?connected=facebook&error=missing_code`);
+    const pendingState = pendingOAuthStates.get(state);
+    if (!pendingState) {
+        res.redirect(getOAuthDashboardUrl(getOAuthFrontendUrl(req), "invalid_state"));
         return;
     }
-    const pendingState = pendingOAuthStates.get(state);
-    pendingOAuthStates.delete(state);
-    if (!workspaceScopeId || !pendingState || pendingState.workspaceScopeId !== workspaceScopeId || Date.now() - pendingState.createdAt > 10 * 60 * 1000) {
-        res.redirect(`${frontendUrl}?connected=facebook&error=invalid_state`);
+    if (Date.now() - pendingState.createdAt > 10 * 60 * 1000) {
+        pendingOAuthStates.delete(state);
+        res.redirect(getOAuthDashboardUrl(pendingState.frontendUrl, "expired_state"));
+        return;
+    }
+    const completeOAuth = (error = "") => {
+        pendingState.error = error;
+        res.redirect(getOAuthCompletionUrl(pendingState.frontendUrl, state, error));
+    };
+    if (!code) {
+        completeOAuth(typeof req.query.error === "string" ? "access_denied" : "missing_code");
         return;
     }
     try {
@@ -1450,7 +1494,7 @@ router.get("/facebook/callback", async (req, res) => {
         const tokenResponse = await fetch(`https://graph.facebook.com/v23.0/oauth/access_token?${tokenParams}`);
         const tokenData = await tokenResponse.json();
         if (!tokenResponse.ok || !tokenData.access_token) {
-            res.redirect(`${frontendUrl}?connected=facebook&error=token_exchange`);
+            completeOAuth("token_exchange");
             return;
         }
         try {
@@ -1471,20 +1515,44 @@ router.get("/facebook/callback", async (req, res) => {
         const profileResponse = await fetch(`https://graph.facebook.com/v23.0/me?${profileParams}`);
         const profileData = await profileResponse.json();
         if (!profileResponse.ok || !profileData.id || !profileData.name) {
-            res.redirect(`${frontendUrl}?connected=facebook&error=profile_fetch`);
+            completeOAuth("profile_fetch");
             return;
         }
-        storeFacebookAccount({
+        pendingState.account = {
             id: profileData.id,
             name: profileData.name,
             avatarUrl: profileData.picture?.data?.url,
             accessToken: tokenData.access_token
-        }, workspaceScopeId);
-        res.redirect(`${frontendUrl}?connected=facebook`);
+        };
+        completeOAuth();
     }
     catch {
-        res.redirect(`${frontendUrl}?connected=facebook&error=token_exchange`);
+        completeOAuth("token_exchange");
     }
+});
+router.get("/facebook/complete", async (req, res) => {
+    const state = typeof req.query.state === "string" ? req.query.state : "";
+    const pendingState = pendingOAuthStates.get(state);
+    if (!pendingState) {
+        res.redirect(getOAuthDashboardUrl(getOAuthFrontendUrl(req), "invalid_state"));
+        return;
+    }
+    if (Date.now() - pendingState.createdAt > 10 * 60 * 1000) {
+        pendingOAuthStates.delete(state);
+        res.redirect(getOAuthDashboardUrl(pendingState.frontendUrl, "expired_state"));
+        return;
+    }
+    const workspaceScopeId = await getWorkspaceScopeId(req);
+    if (!workspaceScopeId || pendingState.workspaceScopeId !== workspaceScopeId) {
+        res.redirect(`${pendingState.frontendUrl}/login?connected=facebook&error=invalid_state`);
+        return;
+    }
+    if (pendingState.account) {
+        storeFacebookAccount(pendingState.account, pendingState.workspaceScopeId);
+    }
+    const error = pendingState.error || "";
+    pendingOAuthStates.delete(state);
+    res.redirect(getOAuthDashboardUrl(pendingState.frontendUrl, error));
 });
 exports.default = router;
 
