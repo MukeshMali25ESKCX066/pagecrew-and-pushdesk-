@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
 import { useAuth } from "../auth-context";
-import BrandLogo from "../components/BrandLogo";
+import LegacyAuthLayout from "../components/LegacyAuthLayout";
 import {
   adminLogin,
   verifyAdminLogin
@@ -62,70 +61,72 @@ export default function SuperAdmin() {
   };
 
   return (
-    <main className="auth-page admin-page">
-      <div className="auth-glow" />
-      <section className="auth-card admin-card">
-        <Link to="/" className="auth-logo"><BrandLogo />PageCrew</Link>
-        <div className="auth-heading">
-          <span>SECURE ADMIN ACCESS</span>
-          <h1>Super Admin</h1>
-          <p>Sign in to review and manage PageCrew accounts.</p>
-        </div>
-        <form onSubmit={challengeToken ? handleVerify : handleLogin} className="auth-form">
-          {!challengeToken ? (
-            <>
-              <label htmlFor="admin-email">Admin Email</label>
-              <div className="auth-input">
-                <Mail size={19} />
-                <input
-                  id="admin-email"
-                  type="email"
-                  autoComplete="username"
-                  placeholder="Admin email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                />
-              </div>
+    <LegacyAuthLayout variant="admin">
+      <div className="legacy-auth-heading legacy-auth-heading--admin">
+        <h1>{challengeToken ? "Verify your account" : "Super admin login"}</h1>
+        <p>
+          {challengeToken
+            ? "Enter the code from your authenticator app."
+            : "Sign in to review PageCrew account registrations."}
+        </p>
+      </div>
+      <form
+        onSubmit={challengeToken ? handleVerify : handleLogin}
+        className="legacy-auth-form"
+      >
+        {!challengeToken ? (
+          <>
+            <div className="legacy-auth-field">
+              <label htmlFor="admin-email">Email address</label>
+              <input
+                id="admin-email"
+                type="email"
+                autoComplete="username"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                required
+              />
+            </div>
+            <div className="legacy-auth-field">
               <label htmlFor="admin-password">Password</label>
-              <div className="auth-input">
-                <LockKeyhole size={19} />
-                <input
-                  id="admin-password"
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder="Admin password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                />
-              </div>
-            </>
-          ) : (
-            <>
-              <label htmlFor="admin-code">Authenticator Code</label>
-              <div className="auth-input">
-                <ShieldCheck size={19} />
-                <input
-                  id="admin-code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  placeholder="6-digit code"
-                  value={code}
-                  onChange={(event) => setCode(event.target.value)}
-                  required
-                />
-              </div>
-            </>
-          )}
-          {error && <p className="auth-error" role="alert">{error}</p>}
-          <button type="submit" className="auth-submit" disabled={submitting}>
-            {submitting ? "Verifying…" : challengeToken ? "Verify code" : "Secure sign in"}
-            <ArrowRight size={19} />
-          </button>
-        </form>
-        <p className="auth-switch"><Link to="/login">Return to PageCrew login</Link></p>
-      </section>
-    </main>
+              <input
+                id="admin-password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+            </div>
+          </>
+        ) : (
+          <div className="legacy-auth-field">
+            <label htmlFor="admin-code">Authenticator code</label>
+            <input
+              id="admin-code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="6-digit code"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              required
+            />
+          </div>
+        )}
+        {error && <p className="legacy-auth-error" role="alert">{error}</p>}
+        <button type="submit" className="legacy-auth-submit" disabled={submitting}>
+          {submitting
+            ? "Verifying…"
+            : challengeToken
+              ? "Verify code"
+              : "Super Admin Login"}
+        </button>
+      </form>
+      <p className="legacy-auth-switch">
+        Not a super admin? <Link to="/login">User login</Link>
+      </p>
+    </LegacyAuthLayout>
   );
 }

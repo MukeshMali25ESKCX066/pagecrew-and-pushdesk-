@@ -27,7 +27,6 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/suuperadmin" element={<SuperAdmin />} />
-          <Route path="/admin" element={<SuperAdmin />} />
           <Route path="/approval-pending" element={<ApprovalPending />} />
           <Route element={<ProtectedRoute />}>
             <Route path="/dashboard" element={<LegacyRedirect hash="#dashboard" />} />

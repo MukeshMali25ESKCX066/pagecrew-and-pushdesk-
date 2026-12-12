@@ -344,3 +344,446 @@
     margin-left: 52px;
   }
 }
+
+.legacy-auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 34px 20px;
+  background:
+    radial-gradient(ellipse at 10% 12%, #1760b5 0, transparent 34%),
+    radial-gradient(ellipse at 96% 88%, #39217d 0, transparent 28%),
+    radial-gradient(circle, #ffffff72 1px, transparent 1.5px) 0 0 / 94px 94px,
+    #071126;
+  color: #17294f;
+}
+
+.legacy-auth-page--signup {
+  align-items: flex-start;
+}
+
+.legacy-auth-shell {
+  width: min(1032px, 100%);
+  min-height: 642px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid #ffffff80;
+  border-radius: 30px;
+  background: #f8f9fb;
+  box-shadow: 0 32px 90px #0007;
+}
+
+.legacy-auth-shell--signup {
+  min-height: 780px;
+}
+
+.legacy-auth-brand {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 54px 56px 46px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 100% 100%, #2866b2 0, transparent 45%),
+    linear-gradient(145deg, #082047, #103b79);
+  color: #fff;
+}
+
+.legacy-auth-brand::after {
+  position: absolute;
+  right: -120px;
+  bottom: -240px;
+  width: 440px;
+  height: 440px;
+  border: 1px solid #ffffff13;
+  border-radius: 50%;
+  box-shadow: 0 0 0 48px #ffffff08, 0 0 0 96px #ffffff06;
+  content: "";
+  pointer-events: none;
+}
+
+.legacy-auth-brand-link {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  width: fit-content;
+}
+
+.legacy-auth-brand-link .brand-logo-image {
+  width: 100px;
+  height: 82px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  object-fit: contain;
+}
+
+.legacy-auth-brand-copy {
+  position: relative;
+  z-index: 1;
+  margin-top: 82px;
+}
+
+.legacy-auth-shell--signup .legacy-auth-brand-copy {
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+.legacy-auth-brand-copy h2 {
+  color: #fff;
+  font-size: clamp(38px, 4vw, 52px);
+  font-weight: 800;
+  letter-spacing: -1.7px;
+  line-height: 1.05;
+}
+
+.legacy-auth-brand-copy h2 span {
+  color: #55d9f2;
+}
+
+.legacy-auth-brand-copy p {
+  max-width: 380px;
+  margin-top: 22px;
+  color: #d3def2;
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.legacy-auth-features {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 27px;
+  padding: 0;
+  list-style: none;
+}
+
+.legacy-auth-features li {
+  padding: 10px 13px;
+  border: 1px solid #ffffff26;
+  border-radius: 999px;
+  background: #ffffff10;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.legacy-auth-copyright {
+  position: relative;
+  z-index: 1;
+  margin-top: auto;
+  color: #c4d2e8;
+  font-size: 12px;
+}
+
+.legacy-auth-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 48px 56px;
+  background: #f8f9fb;
+}
+
+.legacy-auth-shell--signup .legacy-auth-panel {
+  justify-content: flex-start;
+  padding-top: 28px;
+  padding-bottom: 24px;
+}
+
+.legacy-auth-heading {
+  margin-bottom: 26px;
+}
+
+.legacy-auth-heading h1 {
+  color: #14284f;
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: -0.8px;
+  line-height: 1.2;
+}
+
+.legacy-auth-heading p {
+  margin-top: 7px;
+  color: #7786a3;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.legacy-auth-heading--signup {
+  margin-bottom: 16px;
+}
+
+.legacy-auth-heading--signup h1 {
+  font-size: 30px;
+}
+
+.legacy-auth-heading--signup p {
+  font-size: 13px;
+}
+
+.legacy-auth-heading--admin {
+  margin-bottom: 27px;
+}
+
+.legacy-auth-heading--admin h1 {
+  font-size: 30px;
+}
+
+.legacy-auth-heading--admin p {
+  font-size: 12px;
+}
+
+.legacy-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.legacy-auth-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.legacy-auth-field label {
+  color: #69758b;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.legacy-auth-field input,
+.legacy-auth-field select {
+  width: 100%;
+  height: 52px;
+  padding: 0 15px;
+  border: 1px solid #e1e9f6;
+  border-radius: 13px;
+  outline: none;
+  background: #f9fbff;
+  color: #263b60;
+  font: inherit;
+  font-size: 14px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.legacy-auth-field input::placeholder {
+  color: #8a94a5;
+}
+
+.legacy-auth-field input:focus,
+.legacy-auth-field select:focus {
+  border-color: #5898fb;
+  box-shadow: 0 0 0 3px #5898fb24;
+}
+
+.legacy-auth-field select {
+  appearance: auto;
+}
+
+.legacy-auth-form--signup {
+  gap: 10px;
+}
+
+.legacy-auth-form--signup .legacy-auth-field {
+  gap: 5px;
+}
+
+.legacy-auth-form--signup .legacy-auth-field input,
+.legacy-auth-form--signup .legacy-auth-field select {
+  height: 43px;
+  border-radius: 11px;
+  font-size: 12px;
+}
+
+.legacy-auth-password-hint {
+  color: #78859b;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.legacy-auth-terms {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 3px;
+  color: #69758b;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.legacy-auth-terms input {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  accent-color: #438cff;
+}
+
+.legacy-auth-terms a,
+.legacy-auth-switch a,
+.legacy-auth-admin a {
+  color: #2874e8;
+  text-decoration: none;
+}
+
+.legacy-auth-terms a:hover,
+.legacy-auth-switch a:hover,
+.legacy-auth-admin a:hover {
+  text-decoration: underline;
+}
+
+.legacy-auth-submit {
+  width: 100%;
+  min-height: 54px;
+  margin-top: 3px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(105deg, #1689f6, #a02ef0 72%, #e12acb);
+  box-shadow: 0 12px 24px #a942e52b;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: filter 0.15s, transform 0.15s;
+}
+
+.legacy-auth-submit:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+
+.legacy-auth-submit:focus-visible {
+  outline: 3px solid #2874e8;
+  outline-offset: 3px;
+}
+
+.legacy-auth-submit:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.legacy-auth-error {
+  color: #c3394c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.legacy-auth-switch {
+  margin-top: 24px;
+  color: #7786a3;
+  font-size: 13px;
+  text-align: center;
+}
+
+.legacy-auth-switch a {
+  font-weight: 600;
+}
+
+.legacy-auth-admin,
+.legacy-auth-helper {
+  margin-top: 14px;
+  color: #7786a3;
+  font-size: 11px;
+  text-align: center;
+}
+
+.legacy-auth-helper {
+  line-height: 1.5;
+}
+
+.legacy-auth-shell--signup .legacy-auth-submit {
+  min-height: 49px;
+}
+
+.legacy-auth-shell--signup .legacy-auth-switch,
+.legacy-auth-shell--signup .legacy-auth-helper {
+  margin-top: 13px;
+}
+
+@media (max-width: 760px) {
+  .legacy-auth-page {
+    align-items: flex-start;
+    padding: 18px;
+  }
+
+  .legacy-auth-shell,
+  .legacy-auth-shell--signup {
+    min-height: 0;
+    grid-template-columns: 1fr;
+    border-radius: 24px;
+  }
+
+  .legacy-auth-brand {
+    min-height: 270px;
+    padding: 28px 30px 24px;
+  }
+
+  .legacy-auth-brand-link .brand-logo-image {
+    width: 76px;
+    height: 58px;
+  }
+
+  .legacy-auth-brand-copy,
+  .legacy-auth-shell--signup .legacy-auth-brand-copy {
+    margin-top: 25px;
+    margin-bottom: 20px;
+  }
+
+  .legacy-auth-brand-copy h2 {
+    font-size: 38px;
+  }
+
+  .legacy-auth-brand-copy p {
+    margin-top: 12px;
+    font-size: 13px;
+  }
+
+  .legacy-auth-features {
+    gap: 7px;
+    margin-top: 15px;
+  }
+
+  .legacy-auth-features li {
+    padding: 8px 10px;
+    font-size: 10px;
+  }
+
+  .legacy-auth-copyright {
+    display: none;
+  }
+
+  .legacy-auth-panel,
+  .legacy-auth-shell--signup .legacy-auth-panel {
+    padding: 34px 30px;
+  }
+}
+
+@media (max-width: 420px) {
+  .legacy-auth-page {
+    padding: 10px;
+  }
+
+  .legacy-auth-brand {
+    padding-right: 22px;
+    padding-left: 22px;
+  }
+
+  .legacy-auth-panel,
+  .legacy-auth-shell--signup .legacy-auth-panel {
+    padding-right: 22px;
+    padding-left: 22px;
+  }
+
+  .legacy-auth-heading h1 {
+    font-size: 30px;
+  }
+
+  .legacy-auth-heading--signup h1 {
+    font-size: 27px;
+  }
+}
