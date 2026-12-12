@@ -30,6 +30,7 @@
     activationReadiness: null,
     readinessError: "",
     schedule: null,
+    schedulePageOffset: 0,
     analyticsDashboard: null,
     operationsError: "",
     operationsLoading: false,
@@ -65,6 +66,7 @@
   }
 
   function setActiveModule(view) {
+    if (state.currentView !== view) state.schedulePageOffset = 0;
     state.currentView = view;
     moduleNav.querySelectorAll("[data-view]").forEach(button => {
       const active = button.dataset.view === view;
@@ -1059,10 +1061,17 @@
     }
     const schedule = state.schedule;
     const posts = schedule?.posts || [];
+    const postCounts = schedule?.postCounts || {};
     const published = posts.filter(post => post.status === "published");
     const pending = posts.filter(post => ["scheduled", "publishing"].includes(post.status));
     const failed = posts.filter(post => post.status === "failed");
     const cancelled = posts.filter(post => post.status === "cancelled");
+    const publishedCount = Number.isInteger(postCounts.published) ? postCounts.published : published.length;
+    const pendingCount = Number.isInteger(postCounts.scheduled) || Number.isInteger(postCounts.publishing)
+      ? (postCounts.scheduled || 0) + (postCounts.publishing || 0)
+      : pending.length;
+    const failedCount = Number.isInteger(postCounts.failed) ? postCounts.failed : failed.length;
+    const cancelledCount = Number.isInteger(postCounts.cancelled) ? postCounts.cancelled : cancelled.length;
     const activityPosts = posts
       .filter(post => ["published", "publishing", "failed"].includes(post.status))
       .sort((left, right) => Date.parse(right.publishedAt || right.updatedAt || right.scheduledAt) -
@@ -1102,7 +1111,7 @@
             <article><span>Engagement</span><strong>${dashboard ? metricLabel(totals.engagement) : "Loading…"}</strong></article>
             <article><span>GA4 sessions</span><strong>${dashboard ? metricLabel(totals.sessions) : "Loading…"}</strong></article>
           </div>
-          <div class="ah-form-actions"><button type="button" class="ah-button" data-ah-action="sync-meta" ${published.length ? "" : "disabled"}>Sync Facebook insights</button><span class="ah-inline-note">${published.length ? `${published.length} published post(s) in this campaign.` : "Publish posts before syncing Meta insights."} GA4 sessions require the existing GA4 integration and UTM attribution.</span></div>
+          <div class="ah-form-actions"><button type="button" class="ah-button" data-ah-action="sync-meta" ${publishedCount ? "" : "disabled"}>Sync Facebook insights</button><span class="ah-inline-note">${publishedCount ? `${publishedCount} published post(s) in this campaign.` : "Publish posts before syncing Meta insights."} GA4 sessions require the existing GA4 integration and UTM attribution.</span></div>
           <div class="ah-panel-heading"><div><h3>Published post performance</h3><p>${dashboard?.range ? `${escapeHtml(dashboard.range.from)} – ${escapeHtml(dashboard.range.to)}` : "Last 30 days"}</p></div></div>
           ${renderSchedulePostTable(analyticsPosts.map(post => ({ ...post, status: "published", pageName: post.pageName, scheduledAt: post.publishedAt, publishedPostId: post.postId, articleUrl: "" })))}
         </section>`;
@@ -1116,8 +1125,12 @@
         : view === "publishing-history"
           ? posts.filter(post => ["published", "failed", "cancelled"].includes(post.status))
           : posts.slice(0, 20);
+    const viewCount = schedule?.viewCount ?? viewPosts.length;
+    const pageLimit = schedule?.pageLimit || 100;
+    const pageOffset = schedule?.postOffset || 0;
+    const pageEnd = pageOffset + viewPosts.length;
     const statusLine = schedule
-      ? `${schedule.status} · ${posts.length} total post(s) · ${pending.length} queued · ${published.length} published · ${failed.length} failed`
+      ? `${schedule.status} · ${schedule.postCount ?? posts.length} total post(s) · ${pendingCount} queued · ${publishedCount} published · ${failedCount} failed`
       : `${campaign.status} · No publishing schedule exists yet`;
     const processingNote = view === "auto-publishing"
       ? "The worker activates this campaign at its start time, checks due posts every 30 seconds, and records each publishing result."
@@ -1132,17 +1145,18 @@
       <section class="ah-panel ah-workflow-panel">
         <div class="ah-panel-heading"><div><p class="ah-kicker">Step ${step} · ${escapeHtml(title)}</p><h2>${escapeHtml(campaign.campaignName)}</h2><p>${escapeHtml(processingNote)}</p></div><span class="ah-status ${campaign.status === "active" ? "ah-status-ready" : ""}">${escapeHtml(schedule?.status || campaign.status)}</span></div>
         <div class="ah-operations-stats">
-          <article><span>Queued</span><strong>${pending.length}</strong></article>
-          <article><span>Published</span><strong>${published.length}</strong></article>
-          <article><span>Failed</span><strong>${failed.length}</strong></article>
-          <article><span>Cancelled</span><strong>${cancelled.length}</strong></article>
+          <article><span>Queued</span><strong>${pendingCount}</strong></article>
+          <article><span>Published</span><strong>${publishedCount}</strong></article>
+          <article><span>Failed</span><strong>${failedCount}</strong></article>
+          <article><span>Cancelled</span><strong>${cancelledCount}</strong></article>
         </div>
         <p class="ah-inline-note">${escapeHtml(statusLine)}</p>
         <div class="ah-form-actions"><button type="button" class="ah-button ah-button-secondary" data-ah-action="refresh-operations">Refresh queue</button>${campaignControlButtons(campaign)}</div>
         ${state.operationsLoading && !schedule ? `<div class="ah-empty">Loading queue…</div>` : ""}
         ${view === "auto-publishing" && !schedule ? `<div class="ah-inline-warning">Schedule this campaign from Step 9 after every readiness check passes.</div>` : ""}
-        <div class="ah-panel-heading"><div><h3>${view === "facebook-publishing" ? "Facebook results" : view === "publishing-history" ? "Campaign history" : view === "auto-publishing" ? "Next scheduled posts" : "Queued posts"}</h3><p>${viewPosts.length} post(s) shown.</p></div></div>
+        <div class="ah-panel-heading"><div><h3>${view === "facebook-publishing" ? "Facebook results" : view === "publishing-history" ? "Campaign history" : view === "auto-publishing" ? "Next scheduled posts" : "Queued posts"}</h3><p>Showing ${viewPosts.length ? pageOffset + 1 : 0}–${pageEnd} of ${viewCount} matching post(s).</p></div></div>
         ${renderSchedulePostTable(viewPosts)}
+        ${viewCount > pageLimit ? `<div class="ah-form-actions"><button type="button" class="ah-button ah-button-secondary" data-ah-action="schedule-page" data-offset="${Math.max(0, pageOffset - pageLimit)}" ${pageOffset ? "" : "disabled"}>Previous posts</button><button type="button" class="ah-button ah-button-secondary" data-ah-action="schedule-page" data-offset="${pageOffset + pageLimit}" ${pageEnd < viewCount ? "" : "disabled"}>More posts</button></div>` : ""}
         ${view === "auto-publishing" ? `<section class="ah-active-logs"><div class="ah-panel-heading"><div><h3>Active publishing logs</h3><p>Latest publishing attempts and confirmed posts update automatically.</p></div></div>${activityPosts.length ? renderSchedulePostTable(activityPosts.slice(0, 30)) : `<div class="ah-empty">No posts have started publishing yet. This log will update when the campaign reaches its start time.</div>`}</section>` : ""}
       </section>
       ${view === "settings" ? `<section class="ah-panel ah-management-panel">
@@ -1182,7 +1196,14 @@
     state.operationsError = "";
     try {
       try {
-        state.schedule = await request(`/api/scheduler/${encodeURIComponent(campaign.id)}`);
+        const pageLimit = state.currentView === "auto-publishing" ? 20 : 100;
+        const query = new URLSearchParams({
+          summary: "true",
+          view: state.currentView,
+          limit: String(pageLimit),
+          offset: String(state.schedulePageOffset)
+        });
+        state.schedule = await request(`/api/scheduler/${encodeURIComponent(campaign.id)}?${query}`);
         if (campaign.status === "scheduled" && state.schedule.status !== "scheduled") {
           campaign.status = state.schedule.status;
         }
@@ -1220,7 +1241,9 @@
       void loadOperations();
     } catch (error) {
       state.workflowMessage = "";
-      state.readinessError = error.readiness ? "" : error.message;
+      state.readinessError = error.readiness
+        ? ""
+        : error.requestId ? `${error.message} (Request ID: ${error.requestId})` : error.message;
       if (error.readiness) state.activationReadiness = error.readiness;
       renderCampaignReview();
     }
@@ -1239,7 +1262,9 @@
       state.workflowMessage = action === "stop"
         ? "Campaign stopped. Remaining queued posts were cancelled."
         : `Campaign ${action === "pause" ? "paused" : "resumed"}.`;
-      renderOperationalView(state.currentView);
+      state.schedulePageOffset = 0;
+      state.operationsError = "";
+      void loadOperations();
     } catch (error) {
       state.operationsError = error.message;
       renderOperationalView(state.currentView);
@@ -2357,6 +2382,9 @@
     } else if (action === "save-schedule-and-review") {
       void savePublishingSettings(true);
     } else if (action === "refresh-operations") {
+      void loadOperations();
+    } else if (action === "schedule-page") {
+      state.schedulePageOffset = Math.max(0, Number(control.dataset.offset) || 0);
       void loadOperations();
     } else if (action === "control-campaign") {
       void controlCampaign(control.dataset.controlAction);

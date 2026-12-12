@@ -728,6 +728,19 @@ router.post("/:id/activate", async (req, res) => {
             return res.status(500).json({ error: "Campaign activation could not be saved to encrypted storage." });
         }
         res.json({ campaign, schedule, readiness });
+    } catch (error) {
+        console.error(JSON.stringify({
+            event: "automatic_campaign_activation_failed",
+            requestId: req.requestId,
+            campaignId: req.params.id,
+            errorType: String(error?.name || "Error").slice(0, 80)
+        }));
+        if (!res.headersSent) {
+            res.status(500).json({
+                error: "Campaign activation could not be completed.",
+                requestId: req.requestId
+            });
+        }
     } finally {
         activationLocks.delete(campaign.id);
     }

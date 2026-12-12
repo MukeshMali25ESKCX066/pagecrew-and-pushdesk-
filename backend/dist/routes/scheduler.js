@@ -69,6 +69,39 @@ function publicSchedule(schedule) {
     };
 }
 
+function publicScheduleSummary(schedule, options = {}) {
+    const { workspaceScopeId: _workspaceScopeId, posts: allPosts = [], ...visible } = schedule;
+    const requestedLimit = Number(options.limit);
+    const limit = Number.isInteger(requestedLimit) ? Math.min(200, Math.max(1, requestedLimit)) : 100;
+    const requestedOffset = Number(options.offset);
+    const offset = Number.isInteger(requestedOffset) ? Math.max(0, requestedOffset) : 0;
+    const postCounts = allPosts.reduce((counts, post) => {
+        counts[post.status] = (counts[post.status] || 0) + 1;
+        return counts;
+    }, {});
+    const view = String(options.view || "");
+    let viewPosts = allPosts;
+    if (view === "publishing-queue") {
+        viewPosts = allPosts.filter(post => ["scheduled", "publishing", "failed"].includes(post.status));
+    } else if (view === "facebook-publishing") {
+        viewPosts = allPosts.filter(post => post.status === "published")
+            .sort((left, right) => String(right.publishedAt || right.updatedAt || "").localeCompare(String(left.publishedAt || left.updatedAt || "")));
+    } else if (view === "publishing-history") {
+        viewPosts = allPosts.filter(post => ["published", "failed", "cancelled"].includes(post.status))
+            .sort((left, right) => String(right.publishedAt || right.updatedAt || "").localeCompare(String(left.publishedAt || left.updatedAt || "")));
+    }
+    return {
+        ...visible,
+        posts: viewPosts.slice(offset, offset + limit).map(post => publicPost(post, visible.campaignId)),
+        postCount: allPosts.length,
+        postCounts,
+        viewCount: viewPosts.length,
+        pageLimit: limit,
+        postOffset: offset,
+        postsTruncated: offset + limit < viewPosts.length
+    };
+}
+
 function findCampaignSchedule(campaignId, workspaceScopeId) {
     return schedules.find(schedule => schedule.campaignId === campaignId && schedule.workspaceScopeId === workspaceScopeId);
 }
@@ -282,7 +315,7 @@ router.createAutomaticCampaignSchedule = ({ campaign, workspaceScopeId, now = Da
         else schedules.splice(schedules.indexOf(schedule), 1);
         throw new Error("The publishing schedule could not be saved to encrypted storage.");
     }
-    return publicSchedule(schedule);
+    return publicScheduleSummary(schedule);
 };
 router.removeAutomaticCampaignSchedule = (campaignId, workspaceScopeId, scheduleId) => {
     const schedule = findCampaignSchedule(campaignId, workspaceScopeId);
@@ -321,8 +354,9 @@ router.controlAutomaticCampaignSchedule = (campaignId, workspaceScopeId, action)
         Object.assign(schedule, previous);
         throw new Error("The campaign status could not be saved to encrypted storage.");
     }
-    return publicSchedule(schedule);
+    return publicScheduleSummary(schedule);
 };
+router.publicScheduleSummary = publicScheduleSummary;
 router.use(requireWorkspace);
 
 router.get("/", (req, res) => {
@@ -395,6 +429,14 @@ router.get("/calendar/:campaignId", (req, res) => {
 router.get("/:campaignId", (req, res) => {
     const schedule = findCampaignSchedule(req.params.campaignId, req.workspaceScopeId);
     if (!schedule) return res.status(404).json({ error: "Schedule not found." });
+    if (req.query.summary === "true") {
+        res.json(publicScheduleSummary(schedule, {
+            view: req.query.view,
+            limit: req.query.limit,
+            offset: req.query.offset
+        }));
+        return;
+    }
     res.json(publicSchedule(schedule));
 });
 

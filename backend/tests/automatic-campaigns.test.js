@@ -34,6 +34,37 @@ app.use("/api/scheduler", scheduler);
 app.use("/api/analytics", analytics);
 const server = app.listen(0);
 
+test("summarizes large publishing schedules with bounded response data", () => {
+    const posts = Array.from({ length: 10626 }, (_unused, index) => ({
+        id: `post-${index}`,
+        contentId: "content-1",
+        pageId: "page-1",
+        pageName: "Example Page",
+        content: "Read this article for the latest updates.",
+        articleUrl: "https://example.test/article",
+        utmUrl: "https://example.test/article?utm_source=facebook&utm_medium=social",
+        status: "scheduled",
+        scheduledAt: new Date(Date.UTC(2026, 11, 13, 3, 30) + index * 5 * 60_000).toISOString(),
+        updatedAt: "2026-12-12T12:00:00.000Z"
+    }));
+    const summary = scheduler.publicScheduleSummary({
+        id: "schedule-1",
+        campaignId: "campaign-1",
+        workspaceScopeId: "account:workspace-a",
+        status: "scheduled",
+        posts
+    }, { view: "publishing-queue", limit: 100, offset: 100 });
+
+    assert.equal(summary.posts.length, 100);
+    assert.equal(summary.posts[0].id, "post-100");
+    assert.equal(summary.postCount, 10626);
+    assert.equal(summary.viewCount, 10626);
+    assert.equal(summary.postCounts.scheduled, 10626);
+    assert.equal(summary.postOffset, 100);
+    assert.equal("workspaceScopeId" in summary, false);
+    assert.ok(Buffer.byteLength(JSON.stringify(summary)) < 200_000);
+});
+
 function dateTimeAfterDays(days, time) {
     const date = new Date(Date.now() + days * 86_400_000);
     date.setUTCHours(12, 0, 0, 0);
@@ -355,6 +386,12 @@ test("creates draft campaigns and isolates them by workspace", async t => {
         const queueResponse = await fetch(`${baseUrl}/api/scheduler/${campaign.id}`, { headers });
         assert.equal(queueResponse.status, 200);
         assert.equal((await queueResponse.json()).posts.length, expectedScheduledPostCount);
+        const queueSummaryResponse = await fetch(`${baseUrl}/api/scheduler/${campaign.id}?summary=true&view=publishing-queue&limit=1`, { headers });
+        assert.equal(queueSummaryResponse.status, 200);
+        const queueSummary = await queueSummaryResponse.json();
+        assert.equal(queueSummary.posts.length, 1);
+        assert.equal(queueSummary.viewCount, expectedScheduledPostCount);
+        assert.equal(queueSummary.postCount, expectedScheduledPostCount);
         const analyticsResponse = await fetch(`${baseUrl}/api/analytics/dashboard?campaignId=${campaign.id}`, { headers });
         assert.equal(analyticsResponse.status, 200);
         assert.equal((await analyticsResponse.json()).totals.totalPosts, 0);
