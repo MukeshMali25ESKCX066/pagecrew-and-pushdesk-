@@ -65,6 +65,109 @@ test("summarizes large publishing schedules with bounded response data", () => {
     assert.ok(Buffer.byteLength(JSON.stringify(summary)) < 200_000);
 });
 
+test("checks large schedules against existing posts without rescanning every post pair", () => {
+    const workspaceScopeId = "account:conflict-test";
+    const pagesForSchedule = ["page-a", "page-b", "page-c"].map((id, index) => ({
+        id,
+        name: `Page ${index + 1}`
+    }));
+    const start = new Date(Date.now() + 2 * 86_400_000);
+    start.setUTCHours(10, 0, 0, 0);
+    const end = new Date(start.getTime() + 30 * 86_400_000);
+    const localDateTime = date => date.toISOString().slice(0, 16);
+    const pageSettings = Object.fromEntries(pagesForSchedule.map(page => [
+        page.id,
+        { intervalMinutes: 5, dailyPostLimit: 500 }
+    ]));
+    const existingCampaign = {
+        id: "conflict-test-existing",
+        campaignName: "Existing campaign",
+        campaignType: "Campaign",
+        pages: pagesForSchedule,
+        articleUrls: [{ url: "https://example.test/existing", title: "Existing article" }],
+        imageIds: [],
+        aiContent: [],
+        publishingSettings: {
+            enabled: true,
+            automaticApproval: true,
+            repeatResources: false,
+            roundRobin: true,
+            timezone: "UTC",
+            startAt: localDateTime(start),
+            endAt: localDateTime(end),
+            pageSettings
+        }
+    };
+    const created = scheduler.createAutomaticCampaignSchedule({
+        campaign: existingCampaign,
+        workspaceScopeId
+    });
+    const existingSchedule = scheduler.getSchedulesForWorkspace(workspaceScopeId)
+        .find(schedule => schedule.id === created.id);
+    existingSchedule.posts = Array.from({ length: 10_000 }, (_unused, index) => ({
+        pageId: pagesForSchedule[index % pagesForSchedule.length].id,
+        status: "published",
+        scheduledAt: new Date(Date.UTC(2025, 0, 1) + index * 60_000).toISOString()
+    }));
+
+    const candidatePages = pagesForSchedule.map(page => ({
+        pageId: page.id,
+        pageName: page.name,
+        timezone: "UTC",
+        minimumGapMinutes: 5,
+        dailyPostLimit: 500
+    }));
+    const candidate = {
+        pages: candidatePages,
+        posts: Array.from({ length: 10_000 }, (_unused, index) => ({
+            pageId: candidatePages[index % candidatePages.length].pageId,
+            status: "scheduled",
+            scheduledAt: new Date(Date.UTC(2026, 11, 12) + index * 60_000).toISOString()
+        }))
+    };
+    const originalDateTimeFormat = Intl.DateTimeFormat;
+    let formattedDates = 0;
+    Intl.DateTimeFormat = new Proxy(originalDateTimeFormat, {
+        construct(target, args, newTarget) {
+            const formatter = Reflect.construct(target, args, newTarget);
+            const format = formatter.format;
+            return new Proxy(formatter, {
+                get(targetFormatter, property) {
+                    if (property === "format") {
+                        return date => {
+                            formattedDates += 1;
+                            if (formattedDates > 20_001) {
+                                throw new Error("Existing posts were rescanned for every candidate post.");
+                            }
+                            return format(date);
+                        };
+                    }
+                    return Reflect.get(targetFormatter, property, targetFormatter);
+                }
+            });
+        }
+    });
+    try {
+        try {
+            scheduler.assertNoPageConflicts(candidate, workspaceScopeId);
+        } finally {
+            Intl.DateTimeFormat = originalDateTimeFormat;
+        }
+        assert.ok(formattedDates <= 20_000);
+
+        assert.throws(() => scheduler.assertNoPageConflicts({
+            pages: candidatePages,
+            posts: [{
+                pageId: "page-a",
+                status: "scheduled",
+                scheduledAt: new Date(Date.UTC(2025, 0, 1) + 60_000).toISOString()
+            }]
+        }, workspaceScopeId), /minimum gap/);
+    } finally {
+        scheduler.removeAutomaticCampaignSchedule(existingCampaign.id, workspaceScopeId, created.id);
+    }
+});
+
 function dateTimeAfterDays(days, time) {
     const date = new Date(Date.now() + days * 86_400_000);
     date.setUTCHours(12, 0, 0, 0);

@@ -166,40 +166,62 @@ function assertNoPageConflicts(candidate, workspaceScopeId, ignoredSchedule) {
     const existingSchedules = schedules.filter(schedule =>
         schedule !== ignoredSchedule &&
         userIdOf(schedule.workspaceScopeId) === userId);
+    const pagesById = new Map(candidate.pages.map(page => [page.pageId, page]));
+    const dateFormatters = new Map();
+    const existingByPageAndDate = new Map();
+    const existingStatuses = new Set(["scheduled", "publishing", "published"]);
+
+    function getDateFormatter(timezone) {
+        if (!dateFormatters.has(timezone)) {
+            dateFormatters.set(timezone, new Intl.DateTimeFormat("en-CA", { timeZone: timezone }));
+        }
+        return dateFormatters.get(timezone);
+    }
+
+    function addExistingPost(pageId, scheduledAt) {
+        const page = pagesById.get(pageId);
+        if (!page) return;
+        const instant = new Date(scheduledAt).getTime();
+        const date = getDateFormatter(page.timezone).format(new Date(instant));
+        let pageDates = existingByPageAndDate.get(pageId);
+        if (!pageDates) {
+            pageDates = new Map();
+            existingByPageAndDate.set(pageId, pageDates);
+        }
+        let postsForDate = pageDates.get(date);
+        if (!postsForDate) {
+            postsForDate = [];
+            pageDates.set(date, postsForDate);
+        }
+        postsForDate.push(instant);
+    }
+
+    for (const schedule of existingSchedules) {
+        for (const post of schedule.posts || []) {
+            if (existingStatuses.has(post.status)) addExistingPost(post.pageId, post.scheduledAt);
+        }
+    }
+    for (const job of postsRoute.jobs || []) {
+        if (job.ownerScopeId !== userId ||
+            !["scheduled", "published"].includes(job.status) ||
+            !Array.isArray(job.pageIds)) continue;
+        for (const pageId of pagesById.keys()) {
+            if (job.pageIds.includes(pageId)) addExistingPost(pageId, job.scheduledAt);
+        }
+    }
 
     for (const post of candidate.posts.filter(entry => ["draft", "scheduled"].includes(entry.status))) {
-        const page = candidate.pages.find(entry => entry.pageId === post.pageId);
+        const page = pagesById.get(post.pageId);
         const instant = new Date(post.scheduledAt).getTime();
-        const date = new Intl.DateTimeFormat("en-CA", { timeZone: page.timezone }).format(new Date(instant));
-        let dailyCount = 0;
-        const existingPosts = [];
-        for (const schedule of existingSchedules) {
-            existingPosts.push(...schedule.posts.filter(existing =>
-                ["scheduled", "publishing", "published"].includes(existing.status)));
+        const date = getDateFormatter(page.timezone).format(new Date(instant));
+        const postsForDate = existingByPageAndDate.get(post.pageId)?.get(date) || [];
+        for (const existingInstant of postsForDate) {
+            if (Math.abs(existingInstant - instant) < page.minimumGapMinutes * 60_000) {
+                throw new Error(`${page.pageName} already has another campaign post within the ${page.minimumGapMinutes}-minute minimum gap.`);
+            }
         }
-        existingPosts.push(...(postsRoute.jobs || [])
-            .filter(job => job.ownerScopeId === userId &&
-                ["scheduled", "published"].includes(job.status) &&
-                Array.isArray(job.pageIds) && job.pageIds.includes(post.pageId))
-            .map(job => ({
-                pageId: post.pageId,
-                scheduledAt: job.scheduledAt,
-                status: job.status
-            })));
-        for (const existing of existingPosts) {
-                if (existing.pageId !== post.pageId ||
-                    !["scheduled", "publishing", "published"].includes(existing.status)) continue;
-                const existingDate = new Intl.DateTimeFormat("en-CA", { timeZone: page.timezone })
-                    .format(new Date(existing.scheduledAt));
-                if (date !== existingDate) continue;
-                dailyCount += 1;
-                if (Math.abs(new Date(existing.scheduledAt).getTime() - instant) <
-                    page.minimumGapMinutes * 60_000) {
-                    throw new Error(`${page.pageName} already has another campaign post within the ${page.minimumGapMinutes}-minute minimum gap.`);
-                }
-        }
-        if (dailyCount >= page.dailyPostLimit) {
-            throw new Error(`${page.pageName} already has ${dailyCount} queued or published post(s) on ${date}; its daily limit is ${page.dailyPostLimit}.`);
+        if (postsForDate.length >= page.dailyPostLimit) {
+            throw new Error(`${page.pageName} already has ${postsForDate.length} queued or published post(s) on ${date}; its daily limit is ${page.dailyPostLimit}.`);
         }
     }
 }
@@ -357,6 +379,7 @@ router.controlAutomaticCampaignSchedule = (campaignId, workspaceScopeId, action)
     return publicScheduleSummary(schedule);
 };
 router.publicScheduleSummary = publicScheduleSummary;
+router.assertNoPageConflicts = assertNoPageConflicts;
 router.use(requireWorkspace);
 
 router.get("/", (req, res) => {
